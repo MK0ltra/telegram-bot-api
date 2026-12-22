@@ -4,39 +4,99 @@ name: Build and Release
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-22.04
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
         with:
-          submodules: 'recursive'
+          submodules: recursive
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y make git zlib1g-dev libssl-dev gperf cmake clang-14 libc++-14-dev libc++abi-14-dev
-      - name: Build, Compress, and Generate Checksum
+          sudo apt-get install -y \
+            make \
+            git \
+            zlib1g-dev \
+            libssl-dev \
+            gperf \
+            cmake \
+            clang-14 \
+            libc++-14-dev \
+            libc++abi-14-dev
+
+      - name: Build Telegram Bot API
         run: |
           rm -rf build
           mkdir build
           cd build
-          CXXFLAGS="-stdlib=libc++" CC=/usr/bin/clang-14 CXX=/usr/bin/clang++-14 cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX:PATH=.. ..
-          cmake --build . --target install
-          ls -l /home/runner/work/telegram-bot-api/telegram-bot-api/bin/telegram-bot-api*
-          tar czf /home/runner/work/telegram-bot-api/telegram-bot-api/bin/telegram-bot-api.tar.gz /home/runner/work/telegram-bot-api/telegram-bot-api/bin/telegram-bot-api
-          sha256sum /home/runner/work/telegram-bot-api/telegram-bot-api/bin/telegram-bot-api.tar.gz > /home/runner/work/telegram-bot-api/telegram-bot-api/bin/telegram-bot-api.tar.gz.sha256
 
-      - name: Generate tag based on current date/time
-        id: tag
-        run: echo "TAG=v$(date +'%Y-%m-%d-%H%M%S')" >> $GITHUB_ENV
+          CXXFLAGS="-stdlib=libc++" \
+          CC=/usr/bin/clang-14 \
+          CXX=/usr/bin/clang++-14 \
+          cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX:PATH=.. \
+            ..
 
-      - name: Upload Release Asset
-        uses: softprops/action-gh-release@v1
+          cmake --build . --target install --parallel 2
+
+      - name: Verify binary
+        run: |
+          set -e
+
+          if [ ! -f bin/telegram-bot-api ]; then
+            echo "Telegram Bot API binary not found!"
+            exit 1
+          fi
+
+          chmod +x bin/telegram-bot-api
+
+          echo "=== Binary information ==="
+          file bin/telegram-bot-api
+
+          echo "=== Shared libraries ==="
+          ldd bin/telegram-bot-api
+
+          if ldd bin/telegram-bot-api | grep -q "not found"; then
+            echo "Missing shared libraries!"
+            exit 1
+          fi
+
+      - name: Compress and generate checksum
+        run: |
+          set -e
+
+          tar -czf bin/telegram-bot-api.tar.gz \
+            -C bin telegram-bot-api
+
+          cd bin
+
+          sha256sum telegram-bot-api.tar.gz \
+            > telegram-bot-api.tar.gz.sha256
+
+          echo "=== Release files ==="
+          ls -lh telegram-bot-api.tar.gz*
+      
+      - name: Generate release tag
+        run: |
+          echo "TAG=v$(date -u +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
+
+      - name: Upload GitHub Release
+        uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ env.TAG }}
-          release_name: "Release ${{ env.TAG }}"
-          files: /home/runner/work/telegram-bot-api/telegram-bot-api/bin/telegram-bot-api.tar.gz
+          name: "Telegram Bot API ${{ env.TAG }}"
+          draft: false
+          prerelease: false
+          files: |
+            bin/telegram-bot-api.tar.gz
+            bin/telegram-bot-api.tar.gz.sha256
